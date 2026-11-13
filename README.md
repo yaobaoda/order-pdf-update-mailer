@@ -1,6 +1,6 @@
 # Email order updates with a generated PDF
 
-POST an order transition. The service totals the order, renders a PDF, emails a self-contained download. Infrai sends via one endpoint and one`INFRAI_API_KEY`; PDF logic is plain Python.
+Start with the working path. POST an order transition to the service. It computes the total, renders a PDF report, and emails the customer a self-contained PDF download. Infrai keeps this to one API call and one `INFRAI_API_KEY`, and the PDF generation remains normal Python code.
 
 ```bash
 python -m venv .venv
@@ -22,7 +22,7 @@ curl --request POST http://127.0.0.1:8000/order-updates \
   }'
 ```
 
-Response returns`message_id`,`total_cents: 4800`, and`included_receipt: true`. To fire the same sample without the HTTP server:
+The response includes `message_id`, `total_cents: 4800`, and `included_receipt: true`. If you want to send the same sample without starting the HTTP service:
 
 ```bash
 export REPORT_EMAIL_TO=you@example.com
@@ -31,17 +31,17 @@ python scripts/send_sample.py
 
 ## The decision
 
-Keep one synchronous boundary until volume demands a queue. Checkout, fulfillment, or delivery events enter as an`OrderUpdate`. Service controls subject, total, PDF, stable delivery key. Infrai owns final`POST /v1/email/send`; plain REST, no email SDK in service.
+I’d keep this as one synchronous boundary until volume says otherwise. A checkout, fulfillment event, or delivery event comes in as an `OrderUpdate`. The service owns the customer subject line, total, PDF, and stable delivery key. Infrai handles the final `POST /v1/email/send`; it is plain REST, so the service does not need an email SDK.
 
-HTML-only receipt is smallest but customers want a fixed record. Browser renderer plus separate mail provider adds a credential and another surface. For solo SaaS,`fpdf2`plus one delivery endpoint is calmer. PDF layout stays basic and deterministic.
+I looked at an HTML-only receipt first. It is the smallest setup, but people often need a fixed document for bookkeeping. I also looked at a browser renderer with a separate mail provider. That gives you browser-level CSS fidelity, but it also adds another credential and another thing to operate. For a solo SaaS, `fpdf2` plus one delivery endpoint is the calmer default. The PDF layout here is intentionally simple and deterministic.
 
-Retries bite. Client may miss response after write lands.`InfraiEmail.send`attaches an`Idempotency-Key`from order ID and stage, decodes envelope before checking HTTP status, backs off on`429`. Replay keeps delivery identity.
+The one gotcha was retries. A client can miss the response even after the write succeeded. `InfraiEmail.send` attaches an `Idempotency-Key` derived from order ID and stage, decodes the response envelope before deciding based on HTTP status, and backs off on `429`. Replaying the same transition then keeps the same delivery identity.
 
-Checkout sets receipt subject, marks`included_receipt`true. Fulfilled/delivered set status subjects, false. All three embed current PDF report; message matches downloaded snapshot.
+Checkout sets a receipt subject and marks `included_receipt` true. Fulfilled and delivered events use status subjects and leave it false. All three attach the current PDF order report, so the email matches the same snapshot the customer downloads.
 
 ## Prove the boundary
 
-Test posts`ORDER-42`with two lamps, one bulb. Expect 7900-cent total, receipt decision, PDF bytes in email HTML,`order-update:ORDER-42:checkout_complete`as delivery key. Second test captures outbound request, forces one rate-limit retry, asserts body fields.
+The focused test posts `ORDER-42` with two lamps and one bulb. It expects a 7900-cent total, a receipt decision, PDF bytes in the email HTML, and `order-update:ORDER-42:checkout_complete` as the delivery key. A second test captures the outbound request, forces a single rate-limit retry, and checks the exact body fields.
 
 ```bash
 pytest -q
@@ -49,7 +49,7 @@ pytest -q
 
 ## Scope
 
-Example accepts order updates, sends customer message inline. Auth, durable storage, webhooks, background jobs live in the commerce service.
+This example accepts order updates and sends the resulting customer message inline. Auth, durable order storage, webhook ingestion, and background jobs sit in the surrounding commerce service.
 
 ## License
 
@@ -57,13 +57,13 @@ MIT
 
 ## Before this ships: Order PDF Update Mailer
 
-Quick start is above. For a real deployment you'll also need: The details below apply to Order PDF Update Mailer.
+Quick start is above. For a real deployment you will also need the pieces below. These notes apply to Order PDF Update Mailer.
 
 **Account & key**
 
-**Order PDF Update Mailer:** The [Infrai console](https://infrai.cc) issues one key that bills every capability together — no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
+**Order PDF Update Mailer:** The [Infrai console](https://infrai.cc) gives you one key that covers every capability on one bill. No second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
 
 **Order PDF Update Mailer: Email deliverability (required for real sending)**
-- **Order PDF Update Mailer:** By default mail goes through a **shared** verified sender — fine for tests, but generic From + limited volume + shared reputation.
+- **Order PDF Update Mailer:** By default, mail uses a **shared** verified sender. Fine for tests, but you get a generic From, limited volume, and shared reputation.
 - **Order PDF Update Mailer:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
-- **Order PDF Update Mailer:** Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
+- **Order PDF Update Mailer:** Use a dedicated subdomain and **warm it up** by ramping volume over a few days to protect deliverability.
